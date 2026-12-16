@@ -15,11 +15,11 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 
 | # | Severity | Area | Finding | Confidence |
 |---|----------|------|---------|------------|
-| 1 | High | Connectors | SSRF / cloud metadata bypass via host params, redirects, Socrata token | Confirmed in code |
-| 2 | High | Google loaders | Unconfined `credentials_path` in multi-user mode | Confirmed in code |
-| 3 | Medium | Socrata | `dataset_id` over-scan, no validation, SoQL `nan`/`inf`, domain parsing | Confirmed in code |
-| 4 | Medium | Frontend | `MapView` `useRealOverflow` recreates `ResizeObserver` every render | Confirmed in code |
-| 5 | Low–Medium | CKAN | Unescaped quotes in Solr `fq` (sort half cleared on review) | Partially fixed |
+| 1 | High | Connectors | SSRF / cloud metadata bypass via host params, redirects, Socrata token | Fixed (PR #1, merged) |
+| 2 | High | Google loaders | Unconfined `credentials_path` in multi-user mode | Fixed (PR #3, merged) |
+| 3 | Medium | Socrata | `dataset_id` over-scan, no validation, SoQL `nan`/`inf`, domain parsing | Fixed (branch pushed to copy) |
+| 4 | Medium | Frontend | `MapView` `useRealOverflow` recreates `ResizeObserver` every render | Fixed (branch pushed to copy) |
+| 5 | Low–Medium | CKAN | Unescaped quotes in Solr `fq` (sort half cleared on review) | Fixed locally (fq); sort half cleared |
 | 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Fixed (runtime-verified on Node v26.13.0) |
 | 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Issue drafted (not filed) |
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Fixed locally |
@@ -38,7 +38,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 21 | Low | Snowflake | `account` parameter unvalidated | Fixed locally |
 | 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Fixed locally |
 | 23 | Low | Infra | Version drift and small frontend / test-infra items | Partially fixed locally |
-| 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Runtime-checked |
+| 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Fixed (branch pushed to copy, runtime-verified) |
 
 ---
 
