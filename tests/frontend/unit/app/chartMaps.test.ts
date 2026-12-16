@@ -25,7 +25,9 @@ describe('choroplethRegion', () => {
             chartType: 'Choropleth', encodings: { id: { field: 'map_id' }, color: { field: 'value', type: 'quantitative' } },
             chartProperties: choroplethRegion('Choropleth', encodings, rows),
         } } as any) as any;
-        expect(JSON.stringify(spec)).toContain('world-110m.json');
+        // Flint 1.1+ draws a named boundary set: the World Bank's by default, credited on the spec.
+        expect(JSON.stringify(spec)).toContain('flint-chart/geo/v1/world-bank-');
+        expect(spec._attribution).toContain('World Bank');
     });
 
     it.each([undefined, 'nyt'])('keeps countries without data, in grey (theme %s)', theme => {
@@ -46,8 +48,12 @@ describe('choroplethRegion', () => {
             chartType: 'Choropleth', encodings: { id: { field: 'map_id' }, color: { field: 'value', type: 'quantitative' } },
             chartProperties: { region: 'world' },
         } } as any) as any;
-        expect(raw.encoding.color.scale.type).toBe('log');
-        expect(keepUnmatchedRegions(raw).encoding.color.scale.type).toBeUndefined();
+        // Flint 1.1+ layers a choropleth; the regions layer carries the colour encoding.
+        const regions = raw.layer.find((layer: any) => layer.encoding?.color?.field === 'value');
+        expect(regions).toBeDefined();
+        regions.encoding.color.scale = { ...regions.encoding.color.scale, type: 'log' };
+        keepUnmatchedRegions(raw);
+        expect(regions.encoding.color.scale.type).toBeUndefined();
     });
 
     it('leaves charts that are not maps alone', () => {

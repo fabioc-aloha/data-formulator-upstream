@@ -2927,7 +2927,7 @@ character-reference-invalid@^2.0.0:
   resolved "https://registry.npmjs.org/character-reference-invalid/-/character-reference-invalid-2.0.1.tgz"
   integrity sha512-iBZ4F4wRbyORVsu0jPV7gXkOsGYjGHPmAyv+HiHG8gi5PtC9KI2j1+v8/tlibRvjoWX027ypmG/n0HtO5t7unw==
 
-chart.js@^4.5.1:
+chart.js@^4.0.0, chart.js@^4.5.1:
   version "4.5.1"
   resolved "https://registry.npmjs.org/chart.js/-/chart.js-4.5.1.tgz"
   integrity sha512-GIjfiT9dbmHRiYi6Nl2yFCq7kkwdkp1W/lp2J99rX0yo9tgJGn3lKQATztIjb5tVtevcBtIdICNWqlq5+E8/Pw==
@@ -4081,14 +4081,21 @@ flatted@^3.2.9:
   resolved "https://registry.npmjs.org/flatted/-/flatted-3.4.2.tgz"
   integrity sha512-PjDse7RzhcPkIJwy5t7KPWQSZ9cAbzQXcafsetQoD7sOJRQlGikNbx7yZp2OotDnJyrDcbyRq3Ttb18iYOqkxA==
 
-flint-chart@1.0.1:
-  version "1.0.1"
-  resolved "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/flint-chart/-/flint-chart-1.0.1.tgz#13dcaf5805b9806bd68dc3509588c676dabf1220"
-  integrity sha512-8buLTEwj+DLAufo/2/QZEBU8v+78shKWjj8sWW0tGXQ92UlE7zJoOvJ+CxCO77MY5bRM86ohUrcl/5CMoh3GuQ==
+flint-chart@1.2.1:
+  version "1.2.1"
+  resolved "https://registry.npmjs.org/flint-chart/-/flint-chart-1.2.1.tgz"
+  integrity sha512-VSAcJArzQQ0ZVkMV74A1sEfeiNUC9oV+3Fhjit8cQWaGAk0ecqSlq9uAep48aZg5zrwtPqLtFLteE27HXOSbBg==
   dependencies:
     "@floating-ui/dom" "^1.7.4"
+    chart.js "^4.0.0"
+    d3-geo "^3.1.1"
     d3-time "^3.1.0"
     d3-time-format "^4.1.0"
+    echarts "^6.1.0"
+    plotly.js-dist-min "^2.35.0"
+    vega "^6.2.0"
+    vega-lite "^5.0.0 || ^6.0.0"
+    vega-tooltip "^1.0.0"
 
 for-each@^0.3.3, for-each@^0.3.5:
   version "0.3.5"
@@ -5955,6 +5962,11 @@ pirates@^4.0.1:
   resolved "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/pirates/-/pirates-4.0.7.tgz#643b4a18c4257c8a65104b73f3049ce9a0a15e22"
   integrity sha1-ZDtKGMQlfIplEEtz8wSc6aChXiI=
 
+plotly.js-dist-min@^2.35.0:
+  version "2.35.3"
+  resolved "https://registry.npmjs.org/plotly.js-dist-min/-/plotly.js-dist-min-2.35.3.tgz"
+  integrity sha512-sz2HLP8gkysLx/BanM2PtJTtZ1PLPwdHwMWNri2YxLBy3IOeuDsVQtlmWa4hoK3j/fi4naaD3uZJqH5ozM3zGg==
+
 pngjs@^5.0.0:
   version "5.0.0"
   resolved "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/pngjs/-/pngjs-5.0.0.tgz#e79dd2b215767fd9c04561c01236df960bce7fbb"
@@ -7564,7 +7576,7 @@ vega-label@~2.1.0:
     vega-scenegraph "^5.1.0"
     vega-util "^2.1.0"
 
-vega-lite@6.4.1:
+"vega-lite@^5.0.0 || ^6.0.0", vega-lite@6.4.1:
   version "6.4.1"
   resolved "https://registry.npmjs.org/vega-lite/-/vega-lite-6.4.1.tgz"
   integrity sha512-KO3ybHNouRK4A0al/+2fN9UqgTEfxrd/ntGLY933Hg5UOYotDVQdshR3zn7OfXwQ7uj0W96Vfa5R+QxO8am3IQ==
@@ -7691,6 +7703,13 @@ vega-tooltip@^0.35.2:
     vega-util "^1.17.2"
   optionalDependencies:
     "@rollup/rollup-linux-x64-gnu" "^4.24.4"
+
+vega-tooltip@^1.0.0:
+  version "1.1.1"
+  resolved "https://registry.npmjs.org/vega-tooltip/-/vega-tooltip-1.1.1.tgz"
+  integrity sha512-slc09Cd+r4RECeHfIsoSTXUfCIJdX6rL0KtJz+fxgejdTAUQJ/eCGZIL83lWTpaY6kWH6ggs9vkK9YaYJWkyhQ==
+  dependencies:
+    vega-util "^2.1.0"
 
 vega-transforms@~5.1.0:
   version "5.1.0"

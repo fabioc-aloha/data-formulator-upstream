@@ -29,13 +29,24 @@ export const NO_DATA_FILL = '#e4e6e8';
  * A choropleth joins its rows into the map's shapes; a shape with no row gets an empty value, which
  * Vega-Lite filters out, so countries without data vanish and the map loses its outline. Keep them and
  * draw them in a quiet grey instead. Mutates and returns the (Vega-Lite) spec.
+ *
+ * Flint 1.1+ already keeps unmatched regions: its map templates condition the fill for a missing
+ * value and mark the shapes `invalid: null`, over the named boundaries a chart chooses with
+ * `chartProperties.boundaries` (the World Bank set by default). What remains here is this app's own
+ * choices on top: the no-data fill is this app's grey rather than the theme's, and a log colour scale
+ * is flattened (below). A spec Flint did not condition gets the condition added in the shape Flint
+ * 1.0's output needed. The app's old Antarctica filter is gone too, and needs no replacement: it
+ * only matched the 1.0-era top-level world-110m data shape, which no current caller produces (both
+ * call sites wrap fresh assembleVegaLite output). Whether Antarctica is drawn is now Flint's own
+ * choice: its world frame adds its own `datum.id !== 10` filter for the default frame, but keeps
+ * Antarctica when the fit is 'whole', on globe projections, or when the data names it.
  */
 export function keepUnmatchedRegions<T extends Record<string, any>>(spec: T): T {
     const visit = (node: Record<string, any>) => {
         const mark = node.mark;
         const isGeo = mark === 'geoshape' || mark?.type === 'geoshape';
         const color = node.encoding?.color;
-        if (isGeo && color?.field && !color.condition) {
+        if (isGeo && color?.field) {
             node.mark = { ...(typeof mark === 'string' ? { type: mark } : mark), invalid: null };
             // A log colour scale reads as "0.01, 1, 100" to most readers and lets a near-zero report
             // set the whole map's range; shade by the plain value instead.
@@ -44,14 +55,19 @@ export function keepUnmatchedRegions<T extends Record<string, any>>(spec: T): T 
                 color.scale = scale;
             }
             const ref = `datum[${JSON.stringify(color.field)}]`;
-            node.encoding.color = { ...color, condition: { test: `${ref} === null || !isValid(${ref})`, value: NO_DATA_FILL } };
+            const conditions: Record<string, any>[] = color.condition === undefined ? []
+                : Array.isArray(color.condition) ? color.condition : [color.condition];
+            // Flint's no-data condition is the one testing the value for validity; restate its fill
+            // in this app's grey. Any other conditions a chart carries are left as they are.
+            const noData = conditions.find(c => typeof c?.test === 'string' && c.test.includes(`!isValid(${ref})`));
+            if (noData) {
+                noData.value = NO_DATA_FILL;
+            } else {
+                node.encoding.color = { ...color, condition: [{ test: `${ref} === null || !isValid(${ref}) || !isFinite(+${ref})`, value: NO_DATA_FILL }, ...conditions] };
+            }
         }
         for (const child of node.layer ?? []) visit(child);
     };
     visit(spec);
-    // The world base map includes Antarctica (id 10), which no UIS indicator covers.
-    if (typeof spec.data?.url === 'string' && spec.data.url.includes('world-110m')) {
-        (spec as Record<string, any>).transform = [{ filter: 'datum.id !== 10' }, ...(spec.transform ?? [])];
-    }
     return spec;
 }

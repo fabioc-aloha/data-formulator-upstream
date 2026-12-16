@@ -338,7 +338,7 @@ describe('FlintChart', () => {
         expect(ops[1]).toMatchObject({ value: { mark: 'text', data: { values: [{ x: 2021, y: 2, text: 'Target' }] }, style: { textAlign: 'end' } } });
         expect(ops[2]).toMatchObject({ value: { mark: 'rect', data: { values: [{ x: 2019, x2: 2020 }] } } });
         expect(ops[3]).toMatchObject({ value: { mark: 'text', data: { values: [{ x: 2019, y: 4, text: 'Recession' }] } } });
-        expect(ops[4]).toEqual({ op: 'set-annotation', target: { select: { key: { year: 2021 } } }, value: { text: 'Peak' } });
+        expect(ops[4]).toEqual({ op: 'annotate-text', target: { select: { key: { year: 2021 } } }, value: { text: 'Peak' } });
         expect(annotationLayers([], rows, { x: 'year' })).toEqual([]);
         // Each annotation is its own update, so one that misses does not drop the others.
         expect(annotationLayers([{ y: 1 }, { y: 2 }], rows, { x: 'year', y: 'value' }).map(layer => layer.id)).toEqual(['df-annotation-0', 'df-annotation-1']);
@@ -351,7 +351,7 @@ describe('FlintChart', () => {
         expect(inside.ops[0]).toMatchObject({ op: 'set-overlay', value: { mark: 'point', data: { values: [{ x: 2000, y: 1 }] } } });
         expect(inside.ops[1]).toMatchObject({ op: 'set-overlay', value: { mark: 'text', data: { values: [{ x: 2000, y: 1, text: 'Start' }] } } });
         const [end] = annotationLayers([{ at: { year: 2001, s: 'a' }, text: 'End' }], rows, encodings, 'Line Chart') as any[];
-        expect(end.ops).toEqual([{ op: 'set-annotation', target: { select: { key: { year: 2001, s: 'a' } } }, value: { text: 'End', anchor: 'point' } }]);
+        expect(end.ops).toEqual([{ op: 'annotate-text', target: { select: { key: { year: 2001, s: 'a' } } }, value: { text: 'End', anchor: 'point' } }]);
     });
 
     it('hides the marks hide names, on the fields the rows carry', () => {
@@ -555,7 +555,7 @@ describe('focus', () => {
     it('emphasizes the marks it names on the fields a chart carries, and labels one line by its last value', () => {
         const layers = focusLayers({ source: 'Wind', region: 'West' }, rows, 'Line Chart', { x: 'year', y: 'share', color: 'source' }) as any[];
         expect(layers[0].ops[0]).toMatchObject({ op: 'set-style', targets: [{ select: { where: { source: { in: ['Wind'] } } } }] });
-        expect(layers[1].ops[0]).toMatchObject({ op: 'set-annotation', target: { select: { key: { year: 2020, source: 'Wind' } } }, value: { text: '14' } });
+        expect(layers[1].ops[0]).toMatchObject({ op: 'annotate-text', target: { select: { key: { year: 2020, source: 'Wind' } } }, value: { text: '14' } });
         expect(focusLayers({ region: 'West' }, rows, 'Line Chart', { x: 'year', y: 'share', color: 'source' })).toEqual([]);
         expect(focusLayers({ year: { range: [2019, 2020] } }, rows, 'Line Chart', { x: 'year', y: 'share', color: 'source' })).toHaveLength(1);
     });

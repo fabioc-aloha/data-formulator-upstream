@@ -699,7 +699,7 @@ function pointNote(rows: Row[], encodings: Record<string, Encoding>, chartType: 
     const last = row && rows.filter(item => !series || item[series] === row[series]).every(item => comparable(item[x!]) <= comparable(row[x!]));
     if (!row || last) {
         // On a line, the note marks the row's own point rather than the segment that starts there.
-        return [{ op: 'set-annotation', target: { select: { key } }, value: { text, ...(linear ? { anchor: 'point' } : {}) } }];
+        return [{ op: 'annotate-text', target: { select: { key } }, value: { text, ...(linear ? { anchor: 'point' } : {}) } }];
     }
     const ink = color ?? inks.strong;
     const at = { x: row[x!], y: row[y!] };
