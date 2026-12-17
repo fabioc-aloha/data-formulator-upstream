@@ -38,6 +38,9 @@ runs under the server's own SSRF policy rather than in the sandbox.
   both say so in the result when they cut. For a large dataset, fetch a
   smaller part (the publisher's filtered download, one file of a set) or
   use a connected source instead of asking for the whole thing.
+- A fetch has an overall budget of about a minute across all redirects
+  and the download, on top of the per-hop timeout; a server that
+  answers too slowly fails the fetch rather than holding it open.
 - Pages that need JavaScript, interaction, or a sign-in cannot be read
   this way; the fetch returns the static page, which may be a sign-in
   wall. In local mode, the browser skill is the route for those. Never
@@ -47,9 +50,14 @@ runs under the server's own SSRF policy rather than in the sandbox.
 ## Policy (what will be refused)
 
 - Cloud metadata and link-local addresses are never fetched, in any mode.
+- Addresses with embedded credentials (a user name or password in the
+  address itself) are refused in every mode; the tool never signs in.
 - In a hosted deployment, only public addresses are fetched: a host that
   resolves to a loopback or private-network address is refused, including
-  when a public page redirects to one.
+  when a public page redirects to one. The address that was checked is
+  the address connected to — each host is resolved once, the answer is
+  checked, and the connection is pinned to it, so a DNS answer that
+  changes mid-fetch cannot redirect the fetch elsewhere.
 - In single-user local mode, the server's `api_base` policy applies: an
   operator allowlist (`DF_ALLOWED_API_BASES`), when set, binds fetches
   too; otherwise local and on-premises addresses are reachable, as they

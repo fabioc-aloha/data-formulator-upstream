@@ -666,18 +666,46 @@ no sign-in, no cookies, no request body.
   are requested. The policy itself reuses `security/url_allowlist.py`'s
   `validate_api_base` rather than restating it.
 - **Policy.** Cloud metadata and link-local targets are always refused, in
-  every mode, with no override. When `DF_ALLOWED_API_BASES` is set, fetches
+  every mode, with no override. URLs with embedded credentials (userinfo)
+  are refused in every mode too, and credential material is stripped from
+  any message the fetch propagates, so a password can never reach the
+  agent, a result, or a log line. When `DF_ALLOWED_API_BASES` is set, fetches
   must match the allowlist, like model `api_base` values. In hosted mode
   (anything but single-user local mode) each hop must also resolve to
   public addresses only (`accounts.specs.resolves_publicly`), so loopback
   and RFC 1918 targets are refused initially and mid-chain; in single-user
   local mode the `api_base` posture applies unchanged and private targets
   stay reachable.
+- **Pinned connections.** The address the policy checks is the address
+  connected to. Each hop's host is resolved once, every address in the
+  answer is checked, and the fetch's session (`web_fetch/pinned_http.py`)
+  connects only to those checked addresses — the host name still drives
+  the `Host` header, TLS SNI, and certificate verification. A DNS answer
+  that changes between the check and the connection (rebinding) cannot
+  redirect the fetch, and a connection attempted for a host with no
+  checked address fails instead of resolving. The session also ignores
+  proxy environment variables (`trust_env` off): with a proxy, the proxy
+  would resolve the name and the checked address would no longer be the
+  connected one.
 - **Limits.** 15-second timeout per hop, at most 5 redirects (the helper's
-  cap), the download stops at 2 MiB, and returned text is capped at 50,000
-  characters — both cuts are stated in the tool result. Binary content
-  types and non-2xx statuses come back as structured errors, never as
-  exceptions that end the agent's turn.
+  cap), a 60-second overall budget across all hops and the download, the
+  download stops at 2 MiB, readable-text extraction is fed at most
+  1,000,000 characters of HTML (parsing cost is the one cost a hostile
+  page controls), and returned text is capped at 50,000 characters — both
+  cuts are stated in the tool result. Binary content types and non-2xx
+  statuses come back as structured errors, never as exceptions that end
+  the agent's turn; a failure mid-download is wrapped the same way.
+- **Allowlist patterns.** `DF_ALLOWED_API_BASES` patterns are `fnmatch`
+  globs over the whole URL string. Always write them with the `/*` shape
+  (`https://data.example.com/*`): a bare pattern like
+  `https://data.example.com*` also matches
+  `https://data.example.com.evil.example/...` and userinfo shapes like
+  `https://data.example.com@evil.example/...`, which is rarely what the
+  operator meant. (For `fetch_url` the userinfo shape is refused anyway;
+  for model `api_base` values it is not.)
+- **Audit log.** Each fetch and each refusal logs one line (info /
+  warning) with the target's scheme, host, and path — never the query
+  string, which can carry secrets.
 
 ```bash
 uv run pytest tests/backend/agents/test_analyst_web_fetch_skill.py tests/backend/security/test_safe_http.py
