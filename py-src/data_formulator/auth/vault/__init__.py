@@ -13,6 +13,11 @@ Key resolution (first match wins):
 database is created, and credentials last only for the session. It is the
 default under ``DISABLE_DATABASE``; set ``CREDENTIAL_VAULT=local`` to keep it.
 
+When the workspace backend is Azure Blob, the local database is synced to
+the workspace blob container (see :class:`LocalCredentialVault`), so stored
+credentials survive redeploys and replica replacements; any other backend
+keeps the local file alone.
+
 For local single-user mode the vault is **zero-config**: a Fernet key is
 auto-generated on first access and persisted to the data directory.  Server
 admins who want deterministic keys (e.g. for Docker volume mounts) can set
@@ -97,6 +102,41 @@ def _demo_preset() -> bool:
         return False
 
 
+
+def _workspace_backend() -> str:
+    """The workspace backend, resolved exactly as configuration.py resolves it."""
+    try:
+        from flask import current_app, has_app_context
+
+        args = current_app.config.get("CLI_ARGS", {}) if has_app_context() else {}
+    except ImportError:
+        args = {}
+    return args.get('workspace_backend') or os.environ.get('WORKSPACE_BACKEND', 'local')
+
+
+def _vault_sync_store():
+    """The persistent store for the vault database, or None for the local file alone.
+
+    Built from the same Azure container client the workspace factory builds
+    for user workspaces, so the vault database shares the workspaces'
+    account, container and credential - mirroring the site-wide
+    configuration store. Only the Azure Blob backend is persistent across
+    replicas; every other backend keeps today's local-file behavior.
+    """
+    if _workspace_backend() != 'azure_blob':
+        return None
+    from data_formulator.workspace_factory import _build_azure_container_client
+
+    try:
+        from flask import current_app, has_app_context
+
+        args = current_app.config.get('CLI_ARGS', {}) if has_app_context() else {}
+    except ImportError:
+        args = {}
+    from .local_vault import BlobVaultFileStore
+
+    return BlobVaultFileStore(_build_azure_container_client(args))
+
 def get_credential_vault() -> Optional[CredentialVault]:
     """Return the global :class:`CredentialVault` singleton.
 
@@ -126,7 +166,16 @@ def get_credential_vault() -> Optional[CredentialVault]:
 
         db_path = home / "credentials.db"
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        _vault = LocalCredentialVault(db_path, key)
+        try:
+            sync_store = _vault_sync_store()
+            _vault = LocalCredentialVault(db_path, key, sync_store=sync_store)
+        except OSError:
+            # The persistent store could not be read: fail visibly (and let a
+            # later call retry) instead of starting from an empty vault whose
+            # first upload would overwrite the stored credentials.
+            _initialized = False
+            logger.error('Credential vault unavailable: the persistent vault store could not be read.')
+            raise
         logger.info("Credential vault initialized: local (%s)", db_path)
     else:
         logger.warning("Unknown credential vault type: %s", vault_type)
