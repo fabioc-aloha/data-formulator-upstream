@@ -106,6 +106,23 @@ def classify_and_raise_connector_error(error: Exception, *, operation: str = "")
     raise_connector_error(error, operation=operation)
 
 
+def _set_connector_enabled_or_raise(user_home, source_id: str, enabled: bool) -> None:
+    """Persist a connector enable/disable, surfacing sync failures.
+
+    On hosted deployments the preference write syncs to the persistent
+    user home store; a failure there raises OSError from
+    ``set_connector_enabled``. Convert it to the structured AppError,
+    mirroring the route precedent (routes/credentials.py), instead of
+    escaping as an HTML 500 or a misclassified connector error.
+    """
+    from data_formulator.datalake.connector_preferences import set_connector_enabled
+
+    try:
+        set_connector_enabled(user_home, source_id, enabled)
+    except (ValueError, OSError) as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+
+
 def _record_table_read(
     source: "DataConnector",
     identifier: str,
@@ -1925,13 +1942,12 @@ def connector_connect():
     source = _resolve_connector(data)
 
     identity = source._get_identity()
-    from data_formulator.datalake.connector_preferences import set_connector_enabled
     from data_formulator.datalake.workspace import get_user_home
 
     # No-auth connectors have no form to submit. Connecting simply re-enables
     # access to the existing loader and preserved catalog.
     if _loader_auth_mode(source._loader_class) == "none":
-        set_connector_enabled(get_user_home(identity), source._source_id, True)
+        _set_connector_enabled_or_raise(get_user_home(identity), source._source_id, True)
         loader = source._loader_class()
         source._loaders[identity] = loader
         return json_ok({
@@ -1974,7 +1990,7 @@ def connector_connect():
             source._loaders.pop(identity, None)
             raise AppError(ErrorCode.DB_CONNECTION_FAILED, "Connection test failed")
 
-        set_connector_enabled(get_user_home(identity), source._source_id, True)
+        _set_connector_enabled_or_raise(get_user_home(identity), source._source_id, True)
 
         persisted = False
         if persist:
@@ -2041,9 +2057,8 @@ def connector_disconnect():
 
     try:
         identity = source._get_identity()
-        from data_formulator.datalake.connector_preferences import set_connector_enabled
         from data_formulator.datalake.workspace import get_user_home
-        set_connector_enabled(get_user_home(identity), source._source_id, False)
+        _set_connector_enabled_or_raise(get_user_home(identity), source._source_id, False)
         source._loaders.pop(identity, None)
         if _loader_auth_mode(source._loader_class) != "none":
             source._vault_delete(identity)
