@@ -44,6 +44,11 @@ The sync contract mirrors the credential vault's:
   deleted), guarded by the last synced etag. A failed upload raises
   OSError telling the caller the change is stored on this replica only
   and will not survive a restart, rather than pretending it persisted.
+  Two pre-existing best-effort callers are carved out of that rule,
+  deliberately: connector spec persist/remove in ``data_connector.py``
+  and ``record_completed_run`` in ``workflows/continuity.py`` keep
+  their logged-warning contracts, so a sync failure there is logged
+  rather than raised.
 - An unreachable store at hydration, when the local home holds no state
   at all, raises OSError instead of starting empty: a later upload from
   that empty home would silently overwrite the real stored home. When
@@ -106,6 +111,12 @@ def _is_syncable(relpath: str) -> bool:
     if not parts or parts[0] in _EXCLUDED_TOP_LEVEL:
         return False
     name = parts[-1]
+    # Dot-prefixed names are never durable state: the sync manifest and
+    # the writers' temp files (``.model_endpoints.json.<random>`` from
+    # mkstemp, which carries no .tmp suffix) all live behind a dot, and
+    # an orphaned temp must not be adopted as litter at hydration.
+    if name.startswith('.'):
+        return False
     return name != _MANIFEST_NAME and not name.endswith(_TRANSIENT_SUFFIXES)
 
 
@@ -451,8 +462,19 @@ def user_home_sync_for(home: Path | str) -> UserHomeSync | None:
         if sync is None:
             from data_formulator.workspace_factory import _build_azure_container_client
 
-            store = BlobUserHomeStore(
-                _build_azure_container_client(_cli_args()), prefix)
+            try:
+                container = _build_azure_container_client(_cli_args())
+            except Exception as exc:
+                # The builder raises ValueError when azure_blob is
+                # configured without a connection string or account
+                # URL; translate it so construction failures surface
+                # as OSError like every other store failure, as the
+                # helpers below document. Nothing is cached on this
+                # path, so a later call retries instead of latching.
+                raise OSError(
+                    'Could not build the persistent user home store '
+                    f'client: {exc}') from exc
+            store = BlobUserHomeStore(container, prefix)
             sync = UserHomeSync(Path(home), store)
             _syncs[key] = sync
         return sync

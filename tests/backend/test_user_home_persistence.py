@@ -397,9 +397,18 @@ def test_unreachable_store_with_no_local_state_fails_visibly(blob_home):
 def test_local_state_present_store_unreachable_starts_from_local(blob_home):
     """With local state on disk, an unreachable store at hydration is
     logged, not fatal: the local files stay authoritative for this
-    process (the first guarded upload would surface any divergence)."""
+    process (the first guarded upload would surface any divergence).
+
+    The sequence is pinned end to end: a file created locally during
+    the outage is adopted once the store returns, and when the store
+    comes back holding a NEWER endpoints copy (written by another
+    replica), this replica's next mutation fails visibly on the etag
+    guard and the newer stored copy is left untouched."""
+    import json
+
     import data_formulator.datalake.user_home_sync as sync_mod
     from data_formulator.routes import model_endpoints as endpoints
+    from data_formulator.workflows.instances import WorkflowStore
 
     entry = endpoints._sanitize_entry({'endpoint': 'openai', 'model': 'gpt-x'})
     path = endpoints._history_path(_IDENTITY)
@@ -408,4 +417,118 @@ def test_local_state_present_store_unreachable_starts_from_local(blob_home):
     # Same replica, new process: the registry resets, the disk stays.
     sync_mod._syncs.clear()
     blob_home.container.fail_reads = True
+    blob_home.container.fail_writes = True
     assert endpoints._read_history(endpoints._history_path(_IDENTITY)) == [entry]
+
+    # A brand-new file appears locally during the outage (written by a
+    # path that never syncs): nothing is uploaded while the store is down.
+    home = _user_home()
+    (home / 'workflows').mkdir(parents=True, exist_ok=True)
+    (home / 'workflows' / 'outage.yaml').write_text(_REPORT, encoding='utf-8')
+    assert not any(name.endswith('workflows/outage.yaml') for name in _blob_names(blob_home))
+
+    # The store returns; a fresh process hydrates and adopts the outage
+    # file create-only, leaving the identical endpoints file untouched.
+    blob_home.container.fail_reads = False
+    blob_home.container.fail_writes = False
+    sync_mod._syncs.clear()
+    assert WorkflowStore(home).read('outage.yaml') == _REPORT
+    assert any(name.endswith('home/workflows/outage.yaml') for name in _blob_names(blob_home))
+
+    # Another replica then stores a NEWER endpoints copy.
+    endpoints_blob = next(name for name in _blob_names(blob_home)
+                          if name.endswith('home/model_endpoints.json'))
+    newer = endpoints._sanitize_entry({'endpoint': 'openai', 'model': 'gpt-newer'})
+    blob_home.container.put(endpoints_blob, json.dumps([newer]).encode('utf-8'))
+
+    # This replica's next mutation loses the etag race and fails
+    # visibly; the change stands locally, the stored copy is untouched.
+    local = endpoints._sanitize_entry({'endpoint': 'openai', 'model': 'gpt-local'})
+    with pytest.raises(OSError, match='another replica'):
+        endpoints._write_history(path, [local])
+    assert endpoints._read_history(path) == [local]
+    stored = json.loads(blob_home.container.blobs[endpoints_blob][0].decode('utf-8'))
+    assert stored == [newer]
+
+
+def test_unconfigured_blob_store_raises_oserror_and_retries(monkeypatch, tmp_path):
+    """The container builder raises ValueError when azure_blob is
+    configured without a connection string or account URL; the sync
+    factory translates it to OSError (its documented contract) and
+    does not latch: a later call retries the construction."""
+    import data_formulator.datalake.user_home_sync as sync_mod
+    from data_formulator.datalake.user_home_sync import user_home_sync_for
+
+    monkeypatch.setenv('WORKSPACE_BACKEND', 'azure_blob')
+    monkeypatch.setenv('DATA_FORMULATOR_HOME', str(tmp_path))
+    home = tmp_path / 'users' / 'userabc'
+    home.mkdir(parents=True)
+
+    attempts = []
+
+    def flaky_builder(cfg):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ValueError('A connection string or account URL is required')
+        return _FakeContainer()
+
+    monkeypatch.setattr(
+        'data_formulator.workspace_factory._build_azure_container_client',
+        flaky_builder)
+
+    with pytest.raises(OSError, match='persistent user home store'):
+        user_home_sync_for(home)
+    assert user_home_sync_for(home) is not None
+    sync_mod._syncs.clear()
+
+
+def test_orphaned_writer_temp_files_are_not_synced(blob_home):
+    """A writer's orphaned mkstemp file (.model_endpoints.json.<random>,
+    which carries no .tmp suffix) is not durable state: hydration
+    neither adopts it into the store nor uploads it, and the local
+    file is left alone."""
+    from data_formulator.routes import model_endpoints as endpoints
+
+    home = _user_home()
+    home.mkdir(parents=True, exist_ok=True)
+    orphan = home / '.model_endpoints.json.orphan123'
+    orphan.write_bytes(b'[]')
+
+    entry = endpoints._sanitize_entry({'endpoint': 'openai', 'model': 'gpt-x'})
+    endpoints._write_history(endpoints._history_path(_IDENTITY), [entry])
+
+    assert not any('orphan123' in name for name in _blob_names(blob_home))
+    assert orphan.exists()
+
+
+def test_connector_preference_sync_failure_propagates(blob_home):
+    """set_connector_enabled raises the sync OSError (its route callers
+    convert it to the structured AppError); the preference itself
+    still lands locally."""
+    from data_formulator.datalake.connector_preferences import (
+        connector_is_enabled,
+        set_connector_enabled,
+    )
+
+    blob_home.container.fail_writes = True
+    with pytest.raises(OSError, match='will not survive a restart'):
+        set_connector_enabled(_user_home(), 'some-source', False)
+    assert not connector_is_enabled(_user_home(), 'some-source')
+
+
+def test_connector_enabled_helper_converts_sync_failure(monkeypatch):
+    """The connect/disconnect paths convert a preference sync failure
+    into the structured AppError instead of an unhandled OSError."""
+    import data_formulator.data_connector as data_connector
+    from data_formulator.errors import AppError, ErrorCode
+
+    def failing(user_home, source_id, enabled):
+        raise OSError('sync failed')
+
+    monkeypatch.setattr(
+        'data_formulator.datalake.connector_preferences.set_connector_enabled',
+        failing)
+    with pytest.raises(AppError) as excinfo:
+        data_connector._set_connector_enabled_or_raise('home', 'some-source', True)
+    assert excinfo.value.code == ErrorCode.INVALID_REQUEST
+    assert 'sync failed' in excinfo.value.message
