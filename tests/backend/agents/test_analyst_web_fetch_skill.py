@@ -352,6 +352,25 @@ def test_redirect_to_a_userinfo_url_is_refused_without_echoing(fake_dns) -> None
     assert session.calls == [start]
 
 
+def test_redirect_scheme_refusal_scrubs_a_password_containing_an_at_sign(fake_dns) -> None:
+    # The redirect target's scheme is refused by the redirect helper,
+    # whose error message quotes the target. A password containing a
+    # raw @ must be scrubbed whole: a scrub that stops at the first @
+    # leaves the password's tail in the message, dressed as a user name.
+    fake_dns["data.example.com"] = [_PUBLIC]
+    start = "https://data.example.com/start"
+    session = _FakeSession({
+        start: _FakeResponse(302, location="ftp://user:p@ssw0rd@evil.example.com/x"),
+    })
+    with pytest.raises(FetchError) as excinfo:
+        fetch(start, local_mode=True, session=session)
+    message = str(excinfo.value)
+    assert "p@ssw0rd" not in message
+    assert "ssw0rd" not in message
+    assert "ftp://evil.example.com/x" in message
+    assert session.calls == [start]
+
+
 # ---------------------------------------------------------------------------
 # Mid-body and extraction failures are FetchErrors, not raw exceptions.
 # ---------------------------------------------------------------------------
@@ -408,6 +427,27 @@ def test_extraction_input_is_capped(fake_dns, monkeypatch: pytest.MonkeyPatch) -
     result, _ = _fetch(url, {url: _FakeResponse(200, body, "text/html")})
     assert result.kind == "html"
     assert seen == [fetcher_module.MAX_EXTRACT_CHARS]
+
+
+def test_non_text_charset_falls_back_to_utf8(fake_dns) -> None:
+    # charset=hex names a bytes-to-bytes codec, not a text encoding:
+    # codecs.lookup finds it, but decoding text with it raises
+    # LookupError. The decode must fall back to UTF-8, not escape
+    # fetch() as a raw LookupError.
+    fake_dns["data.example.com"] = [_PUBLIC]
+    url = "https://data.example.com/data.csv"
+    result, _ = _fetch(url, {url: _FakeResponse(200, b"a,b\n1,2\n", "text/csv; charset=hex")})
+    assert result.text == "a,b\n1,2\n"
+
+
+def test_non_text_charset_in_an_error_body_stays_a_fetch_error(fake_dns) -> None:
+    # The error-excerpt path decodes too; the same unusable charset
+    # there must still surface as the structured FetchError.
+    fake_dns["data.example.com"] = [_PUBLIC]
+    url = "https://data.example.com/missing"
+    with pytest.raises(FetchError, match="HTTP 404") as excinfo:
+        _fetch(url, {url: _FakeResponse(404, b"no such dataset", "text/plain; charset=hex")})
+    assert "no such dataset" in str(excinfo.value)
 
 
 def test_total_budget_stops_the_fetch_before_the_first_request(

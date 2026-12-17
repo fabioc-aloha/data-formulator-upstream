@@ -88,7 +88,10 @@ class FetchError(ValueError):
 
 
 # A URL's userinfo (`scheme://user:password@host`) inside a message.
-_USERINFO_RE = re.compile(r"(://)[^/\s:@]+(?::[^/\s@]*)?@")
+# The match runs greedily to the last @ before the path: a password
+# can itself contain a raw @, and a match that stops at the first one
+# leaves the password's tail behind in the message.
+_USERINFO_RE = re.compile(r"(://)[^/\s]*@")
 
 
 def _scrub_credentials(text: str) -> str:
@@ -160,7 +163,18 @@ def _decode(body: bytes, content_type: str) -> str:
             codecs.lookup(charset)
         except LookupError:
             charset = ""
-    return body.decode(charset or "utf-8", errors="replace")
+    try:
+        return body.decode(charset or "utf-8", errors="replace")
+    except (LookupError, TypeError, ValueError):
+        # A declared charset can name a codec that exists but is not a
+        # text encoding (charset=hex names the bytes-to-bytes hex
+        # codec: codecs.lookup finds it, so the check above passes,
+        # and the decode itself raises LookupError). Probing with an
+        # empty decode does not catch that either (an empty body
+        # decodes without invoking the codec), so the decode is what
+        # gets the fallback: an unusable declared charset decodes as
+        # UTF-8 instead of escaping fetch() as a raw LookupError.
+        return body.decode("utf-8", errors="replace")
 
 
 def extract_readable_text(html: str) -> str:
