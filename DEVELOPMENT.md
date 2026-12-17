@@ -649,6 +649,40 @@ need a same-origin local request, and the Vite dev proxy preserves Host for them
 uv run pytest tests/backend/browser
 ```
 
+### Guarded Web Fetch (`fetch_url`, All Modes)
+
+The analyst sandbox has no network access by design, and the terminal and
+browser routes above are local-mode only, so the `web_fetch` skill
+(`analyst/skills/web_fetch/`) gives the agent a web route that also works
+hosted: its single inspection tool `fetch_url` fetches one address in the
+server and returns the content as text — an HTML page as its readable text,
+CSV/TSV/JSON/plain text as-is. It is a plain server-side GET: no JavaScript,
+no sign-in, no cookies, no request body.
+
+- **Machinery.** All network access goes through
+  `data_loader/safe_http.py`'s redirect-following helper, with the skill's
+  policy (`web_fetch/policy.py`) wired in as the helper's `hop_validator`,
+  so the requested URL and every redirect target are checked before they
+  are requested. The policy itself reuses `security/url_allowlist.py`'s
+  `validate_api_base` rather than restating it.
+- **Policy.** Cloud metadata and link-local targets are always refused, in
+  every mode, with no override. When `DF_ALLOWED_API_BASES` is set, fetches
+  must match the allowlist, like model `api_base` values. In hosted mode
+  (anything but single-user local mode) each hop must also resolve to
+  public addresses only (`accounts.specs.resolves_publicly`), so loopback
+  and RFC 1918 targets are refused initially and mid-chain; in single-user
+  local mode the `api_base` posture applies unchanged and private targets
+  stay reachable.
+- **Limits.** 15-second timeout per hop, at most 5 redirects (the helper's
+  cap), the download stops at 2 MiB, and returned text is capped at 50,000
+  characters — both cuts are stated in the tool result. Binary content
+  types and non-2xx statuses come back as structured errors, never as
+  exceptions that end the agent's turn.
+
+```bash
+uv run pytest tests/backend/agents/test_analyst_web_fetch_skill.py tests/backend/security/test_safe_http.py
+```
+
 ### Azure CLI Deployment Discovery
 
 In local mode, choose **Add Model > Azure > Azure CLI**, sign in, and select

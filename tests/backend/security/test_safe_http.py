@@ -5,7 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from data_formulator.data_loader.safe_http import request_following_safe_redirects
+from data_formulator.data_loader.safe_http import (
+    get_following_safe_redirects,
+    request_following_safe_redirects,
+)
 
 pytestmark = [pytest.mark.backend, pytest.mark.security]
 
@@ -114,3 +117,42 @@ def test_redirect_chain_is_capped():
     ])
     with pytest.raises(ValueError, match="Too many redirects"):
         request_following_safe_redirects(session, "GET", "https://api.example.com/start")
+
+
+def test_hop_validator_sees_every_hop_and_can_refuse_a_redirect_target():
+    seen = []
+
+    def validator(url):
+        seen.append(url)
+        if "private" in url:
+            raise ValueError("refused by policy")
+
+    session = _FakeSession([
+        _response(302, "https://api.example.com/private"),
+        _response(200),
+    ])
+    with pytest.raises(ValueError, match="refused by policy"):
+        request_following_safe_redirects(
+            session, "GET", "https://api.example.com/start", hop_validator=validator)
+    # The validator ran on the first hop and on the redirect target, and
+    # the refused target was never requested.
+    assert seen == ["https://api.example.com/start", "https://api.example.com/private"]
+    assert len(session.calls) == 1
+
+
+def test_hop_validator_runs_on_the_get_helper_too():
+    class _GetSession:
+        def __init__(self, responses):
+            self._responses = list(responses)
+            self.calls = []
+
+        def get(self, url, **kwargs):
+            self.calls.append(url)
+            return self._responses.pop(0)
+
+    seen = []
+    session = _GetSession([_response(302, "https://api.example.com/moved"), _response(200)])
+    response = get_following_safe_redirects(
+        session, "https://api.example.com/start", hop_validator=seen.append)
+    assert response.status_code == 200
+    assert seen == ["https://api.example.com/start", "https://api.example.com/moved"]

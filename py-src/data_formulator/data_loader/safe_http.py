@@ -16,12 +16,19 @@ This helper follows redirects manually, in the pattern
   ``reject_cloud_metadata_host`` before the request is made;
 * credential headers are sent only when the hop's host is the host they
   were issued for, so a cross-origin redirect never carries them.
+
+A caller with a stricter policy than the metadata floor (the
+``web_fetch`` skill rejects private-network targets in hosted mode) can
+pass a ``hop_validator``: a callable invoked with each hop's URL, after
+the metadata check and before the request is made, that raises
+``ValueError`` to refuse the hop. The default is no extra validation, so
+existing callers are unchanged.
 """
 
 from __future__ import annotations
 
 import urllib.parse
-from typing import Any
+from typing import Any, Callable
 
 from data_formulator.security.url_allowlist import reject_cloud_metadata_host
 
@@ -38,11 +45,14 @@ def get_following_safe_redirects(
     timeout: float | None = None,
     credential_headers: dict[str, str] | None = None,
     credential_host: str | None = None,
+    hop_validator: Callable[[str], None] | None = None,
 ) -> Any:
     """GET *url*, following redirects manually with a metadata check per hop.
 
     *credential_headers* are added only on hops whose hostname equals
     *credential_host*; every other header in *headers* is sent on all hops.
+    *hop_validator*, when given, is called with each hop's URL after the
+    metadata check and may raise ``ValueError`` to refuse that hop.
     Raises ``ValueError`` when a hop targets a cloud metadata address or
     the redirect chain is too long.
     """
@@ -55,6 +65,8 @@ def get_following_safe_redirects(
             raise ValueError(
                 f"Cannot request {current_url!r}: only http and https URLs can be read.")
         reject_cloud_metadata_host(current_url)
+        if hop_validator is not None:
+            hop_validator(current_url)
         hop_headers = dict(headers or {})
         if credential_headers and credential_host:
             # Same-site means same host on the same scheme, as in
@@ -94,6 +106,7 @@ def request_following_safe_redirects(
     timeout: float | None = None,
     credential_headers: dict[str, str] | None = None,
     credential_host: str | None = None,
+    hop_validator: Callable[[str], None] | None = None,
     **kwargs: Any,
 ) -> Any:
     """Request *url* with *method*, following redirects manually.
@@ -113,7 +126,9 @@ def request_following_safe_redirects(
     them. When a conversion drops the body, the content headers go with
     it, as in ``requests``. Extra keyword arguments (``json=``,
     ``data=``, ...) are passed to ``session.request`` and, for a body
-    dropped by a method conversion, removed. Raises ``ValueError``
+    dropped by a method conversion, removed. *hop_validator*, when
+    given, is called with each hop's URL after the metadata check and
+    may raise ``ValueError`` to refuse that hop. Raises ``ValueError``
     when a hop targets a cloud metadata address or the redirect chain
     is too long.
     """
@@ -129,6 +144,8 @@ def request_following_safe_redirects(
             raise ValueError(
                 f"Cannot request {current_url!r}: only http and https URLs can be read.")
         reject_cloud_metadata_host(current_url)
+        if hop_validator is not None:
+            hop_validator(current_url)
         hop_headers = dict(headers or {})
         if body_dropped:
             for content_header in ("Content-Type", "Content-Length", "Transfer-Encoding"):
