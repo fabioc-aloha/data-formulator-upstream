@@ -18,12 +18,14 @@ _KEY = Fernet.generate_key().decode()
 
 
 class _FakeBlobClient:
-    """In-memory stand-in for the vault blob."""
+    """In-memory stand-in for the vault blob, with etag preconditions."""
 
     def __init__(self):
         self.content = None
+        self.etag = None
         self.fail_reads = False
         self.fail_writes = False
+        self._etag_counter = 0
 
     def download_blob(self):
         from azure.core.exceptions import AzureError, ResourceNotFoundError
@@ -34,18 +36,34 @@ class _FakeBlobClient:
             raise ResourceNotFoundError('no vault blob')
         content = self.content
 
+        class _Properties:
+            pass
+
+        properties = _Properties()
+        properties.etag = self.etag
+
         class _Download:
             def readall(self):
                 return content
 
-        return _Download()
+        download = _Download()
+        download.properties = properties
+        return download
 
-    def upload_blob(self, data, overwrite=False):
-        from azure.core.exceptions import AzureError
+    def upload_blob(self, data, overwrite=False, etag=None, match_condition=None):
+        from azure.core import MatchConditions
+        from azure.core.exceptions import AzureError, ResourceModifiedError
 
         if self.fail_writes:
             raise AzureError('storage unreachable')
+        if match_condition == MatchConditions.IfMissing and self.content is not None:
+            raise ResourceModifiedError('the blob already exists')
+        if match_condition == MatchConditions.IfNotModified and etag != self.etag:
+            raise ResourceModifiedError('etag mismatch')
         self.content = data
+        self._etag_counter += 1
+        self.etag = f'etag-{self._etag_counter}'
+        return {'etag': self.etag}
 
 
 class _Deployment:
@@ -159,25 +177,130 @@ def test_adoption_of_an_existing_local_database(blob_vault, tmp_path):
     assert _get_vault().retrieve('user:alice', 'superset') == {'password': 'legacy_pw'}
 
 
-def test_local_file_wins_over_a_stale_stored_copy(tmp_path):
-    """A process restart on the same replica keeps the newer local database."""
+def test_local_file_wins_when_the_stored_copy_is_the_one_this_disk_synced(tmp_path):
+    """A restart on the same replica keeps a local database that advanced
+    past the stored copy: a mutation committed locally, its upload failed,
+    and the process restarted. The stored etag is still the one this disk
+    last synced (sidecar), so the local database is re-uploaded, guarded
+    by that etag, and the stored copy is healed."""
     from data_formulator.auth.vault.local_vault import BlobVaultFileStore, LocalCredentialVault
 
     blob = _FakeBlobClient()
     container = Mock()
     container.get_blob_client.return_value = blob
 
-    stale = LocalCredentialVault(tmp_path / 'stale.db', _KEY)
-    stale.store('user:alice', 'superset', {'password': 'stale'})
-    blob.content = (tmp_path / 'stale.db').read_bytes()
+    db_path = tmp_path / 'credentials.db'
+    vault = LocalCredentialVault(db_path, _KEY, sync_store=BlobVaultFileStore(container))
+    vault.store('user:alice', 'superset', {'password': 'synced'})
 
-    local = LocalCredentialVault(tmp_path / 'local.db', _KEY)
-    local.store('user:alice', 'superset', {'password': 'current'})
+    blob.fail_writes = True
+    with pytest.raises(OSError, match='will not survive a restart'):
+        vault.store('user:alice', 'superset', {'password': 'current'})
+    blob.fail_writes = False
+    assert blob.content != db_path.read_bytes()  # the stored copy is behind
 
-    vault = LocalCredentialVault(tmp_path / 'local.db', _KEY, sync_store=BlobVaultFileStore(container))
-    assert vault.retrieve('user:alice', 'superset') == {'password': 'current'}
+    restarted = LocalCredentialVault(db_path, _KEY, sync_store=BlobVaultFileStore(container))
+    assert restarted.retrieve('user:alice', 'superset') == {'password': 'current'}
     # The stored copy is healed to the local database.
-    assert blob.content == (tmp_path / 'local.db').read_bytes()
+    assert blob.content == db_path.read_bytes()
+
+
+def test_replica_overlap_never_silently_erases_another_replicas_credential(tmp_path):
+    """Replica-replacement overlap: replica B starts from the stored
+    database, replica A (still running) stores a credential, and B's next
+    write - and B's restart - must fail visibly instead of overwriting
+    A's newer database with B's older one."""
+    from data_formulator.auth.vault.local_vault import BlobVaultFileStore, LocalCredentialVault
+
+    blob = _FakeBlobClient()
+    container = Mock()
+    container.get_blob_client.return_value = blob
+
+    home_b = tmp_path / 'replica-b'
+    home_b.mkdir()
+    vault_b = LocalCredentialVault(home_b / 'credentials.db', _KEY,
+                                   sync_store=BlobVaultFileStore(container))
+
+    home_a = tmp_path / 'replica-a'
+    home_a.mkdir()
+    vault_a = LocalCredentialVault(home_a / 'credentials.db', _KEY,
+                                   sync_store=BlobVaultFileStore(container))
+    vault_a.store('user:alice', 'superset', {'password': 'from_a'})
+
+    # B's next write loses the etag race and fails visibly...
+    with pytest.raises(OSError, match='another replica'):
+        vault_b.store('user:bob', 'metabase', {'password': 'from_b'})
+    # ...and B's restart refuses to adopt its older local database over
+    # A's stored one.
+    with pytest.raises(OSError, match='another replica'):
+        LocalCredentialVault(home_b / 'credentials.db', _KEY,
+                             sync_store=BlobVaultFileStore(container))
+
+    # A's credential is intact in the store.
+    home_c = tmp_path / 'replica-c'
+    home_c.mkdir()
+    vault_c = LocalCredentialVault(home_c / 'credentials.db', _KEY,
+                                   sync_store=BlobVaultFileStore(container))
+    assert vault_c.retrieve('user:alice', 'superset') == {'password': 'from_a'}
+
+
+def test_unconfigured_blob_backend_failure_does_not_latch_the_factory(blob_vault, monkeypatch):
+    """Regression: building the blob client raises ValueError when no
+    connection string or account URL is configured. That failure must
+    leave the factory un-latched - the first call raises, a later call
+    retries instead of returning a permanently disabled vault."""
+    import data_formulator.auth.vault as vault_mod
+
+    container = Mock()
+    container.get_blob_client.return_value = blob_vault.blob
+    state = {'configured': False}
+
+    def _flaky_builder(cfg):
+        if not state['configured']:
+            raise ValueError(
+                'Azure Blob workspace requires either a connection string or an account URL.')
+        return container
+
+    monkeypatch.setattr(
+        'data_formulator.workspace_factory._build_azure_container_client', _flaky_builder)
+
+    with pytest.raises(ValueError, match='connection string or an account URL'):
+        _get_vault()
+    assert vault_mod._initialized is False
+
+    state['configured'] = True
+    vault = _get_vault()
+    vault.store('user:alice', 'superset', {'password': 'pw'})
+    assert vault.retrieve('user:alice', 'superset') == {'password': 'pw'}
+
+
+def test_delete_upload_failure_surfaces(blob_vault):
+    """A delete whose upload fails raises like a store does: the delete is
+    committed locally, and the caller is told it will not survive a restart."""
+    vault = _get_vault()
+    vault.store('user:alice', 'superset', {'password': 'pw'})
+
+    blob_vault.blob.fail_writes = True
+    with pytest.raises(OSError, match='will not survive a restart'):
+        vault.delete('user:alice', 'superset')
+    assert vault.retrieve('user:alice', 'superset') is None
+
+
+def test_local_database_present_store_unreachable_starts_from_local(blob_vault):
+    """With a local database on disk, an unreachable store at startup is
+    logged, not fatal: the local database stays authoritative for this
+    process (the first guarded upload would surface any divergence)."""
+    import data_formulator.auth.vault as vault_mod
+
+    vault = _get_vault()
+    vault.store('user:alice', 'superset', {'password': 'pw'})
+
+    # Same replica, new process: the factory singleton resets, disk stays.
+    vault_mod._vault = None
+    vault_mod._initialized = False
+    blob_vault.blob.fail_reads = True
+    vault = _get_vault()
+    assert vault.retrieve('user:alice', 'superset') == {'password': 'pw'}
 
 
 def test_upload_failure_surfaces_and_the_next_mutation_heals(blob_vault):

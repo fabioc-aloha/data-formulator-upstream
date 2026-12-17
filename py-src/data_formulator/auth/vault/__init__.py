@@ -140,44 +140,59 @@ def _vault_sync_store():
 def get_credential_vault() -> Optional[CredentialVault]:
     """Return the global :class:`CredentialVault` singleton.
 
-    Returns ``None`` when:
-    - Key resolution fails
+    Returns ``None`` when the vault is disabled (``CREDENTIAL_VAULT=off``
+    or the demo preset) or when no key is available.
+
+    Construction failure is fail-closed and retryable: any exception
+    raised while building the vault - an unreadable persistent store
+    (OSError), a workspace backend whose blob client cannot be built
+    because no connection string or account URL is configured
+    (ValueError), or anything else - propagates to the caller and leaves
+    the factory un-latched, so a later call retries instead of serving a
+    permanently disabled vault for the process lifetime.
+
+    Note the blast radius, accepted by design: ``app.py`` calls this
+    factory while building the app configuration, so a construction
+    failure takes down the app-config response as well, not just the
+    credential features. Reporting a working vault (or a vault-less app)
+    when the vault's store cannot be read would hide exactly the failure
+    this prevents.
     """
     global _vault, _initialized
     if _initialized:
         return _vault
 
     _initialized = True
+    try:
+        vault_type = os.environ.get("CREDENTIAL_VAULT", "off" if _demo_preset() else "local").strip().lower()
+        if vault_type in ("off", "none", "disabled", "false", "0"):
+            # Deployments that keep no credentials (e.g. a public demo) need no key or database on disk.
+            logger.info("Credential vault disabled (CREDENTIAL_VAULT=%s)", vault_type)
+            return None
 
-    vault_type = os.environ.get("CREDENTIAL_VAULT", "off" if _demo_preset() else "local").strip().lower()
-    if vault_type in ("off", "none", "disabled", "false", "0"):
-        # Deployments that keep no credentials (e.g. a public demo) need no key or database on disk.
-        logger.info("Credential vault disabled (CREDENTIAL_VAULT=%s)", vault_type)
-        return None
+        home = get_data_formulator_home()
+        key = _resolve_key(home)
+        if not key:
+            logger.info("Credential vault disabled (no key available)")
+            return None
 
-    home = get_data_formulator_home()
-    key = _resolve_key(home)
-    if not key:
-        logger.info("Credential vault disabled (no key available)")
-        return None
+        if vault_type == "local":
+            from .local_vault import LocalCredentialVault
 
-    if vault_type == "local":
-        from .local_vault import LocalCredentialVault
-
-        db_path = home / "credentials.db"
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
+            db_path = home / "credentials.db"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
             sync_store = _vault_sync_store()
             _vault = LocalCredentialVault(db_path, key, sync_store=sync_store)
-        except OSError:
-            # The persistent store could not be read: fail visibly (and let a
-            # later call retry) instead of starting from an empty vault whose
-            # first upload would overwrite the stored credentials.
-            _initialized = False
-            logger.error('Credential vault unavailable: the persistent vault store could not be read.')
-            raise
-        logger.info("Credential vault initialized: local (%s)", db_path)
-    else:
-        logger.warning("Unknown credential vault type: %s", vault_type)
+            logger.info("Credential vault initialized: local (%s)", db_path)
+        else:
+            logger.warning("Unknown credential vault type: %s", vault_type)
+    except Exception:
+        # Any construction failure leaves the factory un-latched, so a
+        # later call retries: latching a transient failure would silently
+        # disable the vault for the process lifetime.
+        _initialized = False
+        logger.error('Credential vault unavailable: construction failed; a later call will retry.',
+                     exc_info=True)
+        raise
 
     return _vault
