@@ -23,9 +23,24 @@ from data_formulator.analyst.skills.base import Event, SkillContext, ToolResult
 _DRIVER = """
 
 def _df_verify_load(path):
-    if path.endswith(".csv"):
+    # Mirror the workspace reader (datalake/workspace.py): the table's
+    # file may be Parquet, CSV, Excel, JSON or tab-separated text, and
+    # the filename the handler resolved carries the extension.
+    lowered = path.lower()
+    if lowered.endswith(".parquet"):
+        return pd.read_parquet(path)
+    if lowered.endswith(".csv"):
         return pd.read_csv(path)
-    return pd.read_parquet(path)
+    if lowered.endswith((".xlsx", ".xls")):
+        return pd.read_excel(path)
+    if lowered.endswith(".json"):
+        return pd.read_json(path)
+    if lowered.endswith((".txt", ".tsv")):
+        return pd.read_csv(path, sep="\\t")
+    raise ValueError(
+        "verify_transform does not know how to read " + repr(path)
+        + "; report the transformation as not verified."
+    )
 
 
 _df_verify_before = _df_verify_load({before_path!r})

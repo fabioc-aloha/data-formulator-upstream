@@ -46,25 +46,36 @@ gap is the visual event; if it is a share, the parts visibly sum to the whole.
 
 ## Read it back
 
-`visualize` returns the transformed data and diagnostics as an observation.
-Before presenting the chart, compare them against the sentence:
+`visualize` returns the generated code, a summary of the transformed data,
+and a chart reference — not diagnostics, and not the full data: the summary
+shows every row only when the result is small (60 rows or fewer); above
+that it is a 5-row sample. Read back what that observation actually
+supports, and when a check needs the full data — category counts, rows
+excluded for nulls — verify it against the underlying data through the
+explore path rather than counting in the sample.
 
 - **Encodings match the claim.** The field on each channel is the field the
   sentence names, and the aggregation is the intended one (a total is `sum`,
   a typical value is `average`, a volume is `count`). A chart of the wrong
   measure is wrong no matter how clean it looks.
 - **Scales are honest.** Length-encoded charts (Bar Chart, Stacked Bar
-  Chart, Area Chart) start their value axis at zero; if the axis starts
-  above zero, fix it or switch to a position-encoded form (Lollipop Chart,
-  Ranged Dot Plot, Scatter Plot) whose reading does not depend on the
-  baseline. A log scale is justified only when the values span orders of
-  magnitude — and then the subtitle says so.
-- **Categories are complete.** Count the distinct categories in the
-  transformed data against the ones the chart shows. Too many to read
+  Chart, Area Chart) read honestly only from a zero baseline — and the
+  chart specification exposes no scale, domain or zero property, so you
+  cannot re-commit the same chart with the axis set to zero. If the
+  returned chart's baseline is not zero, the remedies are to switch to a
+  position-encoded form (Lollipop Chart, Ranged Dot Plot, Scatter Plot),
+  whose reading does not depend on the baseline, or to keep the form and
+  disclose the truncated baseline in the note that accompanies the chart.
+  A log scale is justified only when the values span orders of magnitude —
+  and then the subtitle says so.
+- **Categories are complete.** When completeness matters, count the
+  distinct categories in the underlying data (explore path, not the
+  summary sample) against the ones the chart shows. Too many to read
   (about ten colors is the practical limit) means aggregate, bin, or keep
   the leaders and group the rest as "Other" — never let categories drop
   silently. Rows the renderer excluded for nulls in an encoded field are
-  also a silent drop: count them in the data and disclose the number.
+  also a silent drop: count them in the underlying data the same way and
+  disclose the number.
 - **Nothing reads as zero that is not zero.** Nulls are excluded, not
   plotted at zero; a category absent from the data is not a zero bar. On a
   Choropleth, regions without data stay uncolored — check they were not
@@ -85,8 +96,11 @@ footnote the user has to hunt for.
 
 "Show revenue by region" comes back as a Bar Chart whose value axis starts
 at 40,000: the smallest region looks a third the size of the largest when
-it is actually 82% of it. The read-back catches the non-zero baseline; the
-fix re-commits the same chart with the axis at zero (or, if the point is
-the small differences, a Lollipop Chart with the values labelled and a
-subtitle saying the axis is truncated). Presenting the first version with a
-confident "the West dominates" would have stated the opposite of the data.
+it is actually 82% of it. The read-back catches the non-zero baseline, and
+the specification offers no axis property to repair it with — so the chart
+is re-committed as a Lollipop Chart (position, not bar length, carries the
+value, and the values are labelled so the small differences stay
+readable), or the bars are kept and the accompanying note discloses that
+the axis starts at 40,000 and the bar lengths are not proportional to the
+values. Presenting the first version with a confident "the West dominates"
+would have stated the opposite of the data.
