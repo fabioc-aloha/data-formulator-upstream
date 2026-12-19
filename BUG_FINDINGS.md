@@ -236,6 +236,10 @@ Issue-first, per the audit gate: private-network reachability is a deliberate de
 
 Fixed per the first suggestion. `_validate_connection_string_endpoints()` in `azure_blob_data_loader.py` parses the connection string in `__init__` (before any client is built from it) and runs `reject_cloud_metadata_host()` on every endpoint component present, primary and secondary, plus the blob endpoint derived from DefaultEndpointsProtocol / AccountName / EndpointSuffix when no usable BlobEndpoint is present. The PR #1 completeness test's exemption note for `connection_string` now credits this loader-side check. Adversarial review verdict was Blocked on one real bypass, since fixed and pinned by regression tests: a present-but-empty `BlobEndpoint=` suppressed the derived-endpoint check in the first version, while the Azure SDK treats empty as absent and derives, and a suffix carrying userinfo (`evil@169.254.169.254`) makes the derived host the metadata address. Scope stays metadata-only, matching finding 1: loopback and private endpoints (Azurite, private-link blob hosts) keep working, and whether hosted deployments should accept user-supplied storage credentials at all remains finding 2's product question, not this fix. 78 tests pass across the loader and connector-metadata suites.
 
+### Adoption note (2026-12-19)
+
+Chenglong Wang's consolidation of the upstream PRs (PR #572, commit 85dc466) strengthened this fix, and his version is adopted into our lines (branch adopt/chenglong-consolidation) with his duplicate-keys regression test. The parser now keeps every (key, value) pair instead of a last-value-wins dict, runs the metadata check on every occurrence of every endpoint key, and checks the derived endpoint over the full cross-product of the AccountName, protocol, and suffix values, closing the padded-duplicate bypass GitHub Copilot had flagged in the version above: a duplicate `BlobEndpoint` the check read last was not necessarily the one the Azure SDK uses.
+
 ---
 
 ## 9. High (Security): Athena `aws_profile` Selects Server-Side `~/.aws` Credentials With No Local-Mode Gate
@@ -286,6 +290,10 @@ Fixed per the first suggestion, mirroring finding 2's gate: `reject_aws_profile_
 ### Resolution (2026-12-16)
 
 Fixed. `safe_http.py` gains `request_following_safe_redirects()`, a general-method sibling of finding 1's GET helper: per-hop scheme and metadata checks, credential headers sent only to the issuing host on the original scheme, requests-compatible conversion for the methods the loaders use (301/302 POST to GET with body and content headers dropped, 303 likewise except HEAD, 307/308 replay), and the same 5-redirect cap. Cube's API token moved from a session header to a per-request credential header; all nine Superset client calls and all four auth-bridge calls route through it; a scheme-less Superset URL now defaults to `https://`. Disclosures from the adversarial review: credentials carried in a request BODY (the bridge's login username/password, the SSO token in the exchange body) still replay on 307/308 to whatever non-metadata host the configured Superset server names, which is parity with `requests` and with the pre-fix behavior, and the finding's no-leakage rationale only ever covered headers (the exchange secret header did leak cross-host before, because `requests` strips only `Authorization`; it is now a gated credential header). One divergence from `requests` is documented in the helper: non-POST methods keep their body across 301/302, where `requests` would convert them; no caller sends them. Follow-up observation, not fixed here: Dataverse's `_request` follows redirects the same old way, but its hosts are suffix-allowlisted by its normalizer, and Power BI's likewise against a constant host, so neither is the arbitrary-host case this finding targeted. 172 tests pass across the affected suites.
+
+### Adoption note (2026-12-19)
+
+In the PR #572 consolidation, Chenglong Wang restored the scheme-less Superset URL default to `http://` (his stated reason: a local Superset serves plain HTTP on port 8088) and flipped the pinning test to match. Evaluated and NOT adopted: it restores exactly the plaintext downgrade item 4 above flags, and a bare hostname for a remote Superset would attempt the login flow over HTTP. Our lines keep the `https://` default and the original pinning test. The rest of this finding's fix was untouched by the consolidation and stands as resolved above.
 
 ---
 
@@ -517,6 +525,10 @@ The session cookie is configured with `HttpOnly` and `SameSite=Lax` only. The se
 
 Fixed. `SESSION_COOKIE_SECURE` now defaults to on, with a documented opt-out (`DF_SESSION_COOKIE_SECURE=false`) for deployments genuinely served over plain HTTP; the variable is documented in `.env.template` and in DEVELOPMENT.md's container-sharing paragraph, the one documented setup the new default affects. The flag reaches the emitted cookie through both the flask-session server-side backend and the plain cookie-session fallback, and a sweep confirms the session cookie is the only cookie the app sets, so the coverage is complete. Local browser flows are unaffected (localhost is a trustworthy origin for Secure cookies); the desktop shell's webview handling of a Secure cookie from 127.0.0.1 is unverified, though desktop local mode does not depend on the session cookie for its identity. Config-level tests pin the default and the opt-out.
 
+### Adoption note (2026-12-19)
+
+Chenglong Wang's variant from the PR #572 consolidation (commit 85dc466) is adopted into our lines (branch adopt/chenglong-consolidation), with his pinning tests. `session_cookie_secure()` in `auth/identity.py` resolves the flag from `DF_SESSION_COOKIE_SECURE` when set, otherwise on unless single-user local mode, decided after `configure_local_mode` chooses the mode. This is the documented local-HTTP exception the Suggested Fix above contemplated; the hosted posture is unchanged, and the local-mode carve-out also sidesteps the unverified desktop-webview question noted above.
+
 ---
 
 ## 21. Low (Security): Snowflake `account` Parameter Unvalidated
@@ -536,6 +548,10 @@ Fixed. `SESSION_COOKIE_SECURE` now defaults to on, with a documented opt-out (`D
 ### Resolution (2026-12-16)
 
 Fixed, with the premise corrected. `database` and `schema` are not validated; they are normalized by `_normalize_ident` and made safe by double-quoting at emission. `account` cannot be protected that way: it is not a SQL identifier but a value the connector builds a host from, so an allowlist is the only available mechanism. The constructor now rejects any account that is not dot-separated alphanumeric segments (hyphens and underscores allowed inside segments), which covers the documented forms (org-account, bare locator, locator with region and cloud segments, privatelink), plus a specific rejection of values ending in `.snowflakecomputing.com`, the common paste-the-hostname mistake (the bare string `snowflakecomputing.com` without a leading label still passes the shape check and simply fails to connect). The check runs in the loader's only connection path, before connecting. Consistent with this finding's restraint, no SSRF claim is made or closed: the validation guarantees the value can only ever become a subdomain chain under Snowflake's own domain. 21 tests pass in the loader's suite, 13 of them new.
+
+### Adoption note (2026-12-19)
+
+Chenglong Wang's variant from the PR #572 consolidation (commit 85dc466) is adopted into our lines (branch adopt/chenglong-consolidation), with his pinning test. Instead of rejecting a pasted host name, the constructor strips a trailing `.snowflakecomputing.com` and applies the same `_ACCOUNT_IDENT` allowlist to what remains. The guarantee recorded above is unchanged (the value can only ever become a subdomain chain under Snowflake's own domain); only the usability differs.
 
 ---
 
